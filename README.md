@@ -1,4 +1,4 @@
-# Switchyard · AI Router
+# Askbrindle · AI Router
 
 Preview a model recommendation without an account or API key. Select a different family or model before sending. Connect one Vercel AI Gateway key across the catalog, a direct provider key, or an OpenCode Zen key. Gateway and compatible chat endpoints stream text. Native Anthropic and Gemini return complete replies.
 
