@@ -22,12 +22,12 @@ if [ ! -d "$VENV" ]; then
   echo "Creating virtual environment..."
   uv venv "$VENV"
 fi
-if ! "$VENV/bin/python" -c "import flask, torch, sklearn" 2>/dev/null; then
+if ! "$VENV/bin/python" -c "import flask, requests, dotenv, gunicorn" 2>/dev/null; then
   echo "Installing dependencies..."
   uv pip install -r requirements.txt --python "$VENV/bin/python"
 fi
 
 echo "Starting app in background..."
-nohup "$VENV/bin/python" app.py > "$LOG_FILE" 2>&1 &
+nohup "$VENV/bin/gunicorn" --bind "127.0.0.1:$PORT" --workers 1 --threads 8 --timeout 120 app:app > "$LOG_FILE" 2>&1 &
 echo $! > "$PID_FILE"
 echo "App started (PID $(cat "$PID_FILE")). Logs: $LOG_FILE. http://localhost:$PORT"

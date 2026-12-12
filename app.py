@@ -1,336 +1,255 @@
-"""
-app.py
-"""
-
 import json
 import os
-import pickle
+import time
+from threading import Lock
 
-import numpy as np
 import requests
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, render_template, request
+from werkzeug.exceptions import HTTPException
+
+from providers import PROVIDER_SPECS
+from routing import ROUTES, recommend
 
 load_dotenv()
 app = Flask(__name__)
-
-with open("config.json") as f:
-    CONFIG = json.load(f)
-with open("trigger_words.json") as f:
-    TRIGGER_WORDS = json.load(f)
-with open("vectorizer.pkl", "rb") as f:
-    vectorizer = pickle.load(f)
-
-MODEL_NAMES = {int(k): v for k, v in CONFIG["model_names"].items()}
-INPUT_SIZE = CONFIG["input_size"]
-NUM_MODELS = CONFIG["num_models"]
-TEMPERATURE = CONFIG["temperature"]
-
-classifier = nn.Sequential(
-    nn.Linear(INPUT_SIZE, 128),
-    nn.ReLU(),
-    nn.Linear(128, 64),
-    nn.ReLU(),
-    nn.Linear(64, NUM_MODELS),
-)
-classifier.load_state_dict(torch.load("model.pt", map_location="cpu"))
-classifier.eval()
+app.logger.setLevel("INFO")
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
+GATEWAY = "https://ai-gateway.vercel.sh/v1"
+ZEN = "https://opencode.ai/zen/go/v1"
+catalog_lock = Lock()
+catalog_until = 0
+catalog_ids = None
 
 
-def keyword_features(text):
-    text_lower = text.lower()
-    return [sum(text_lower.count(w) for w in words) for words in TRIGGER_WORDS.values()]
+def gateway_models():
+    global catalog_ids, catalog_until
+    with catalog_lock:
+        if time.monotonic() >= catalog_until:
+            try:
+                response = requests.get(GATEWAY + "/models", timeout=(2, 4))
+                response.raise_for_status()
+                ids = {m["id"] for m in response.json()["data"] if m.get("type") == "language"}
+                if not ids:
+                    raise ValueError("Empty catalog")
+                catalog_ids = ids
+                catalog_until = time.monotonic() + 3600
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                catalog_until = time.monotonic() + 60
+    return {name: [mid for mid in spec["gateway"] if catalog_ids is None or mid in catalog_ids]
+            for name, spec in ROUTES.items()}
 
 
-def classify(prompt_text):
-    tfidf_vec = vectorizer.transform([prompt_text]).toarray()
-    kw_vec = np.array([keyword_features(prompt_text)])
-    vector = np.hstack([tfidf_vec, kw_vec])
-    input_tensor = torch.tensor(vector, dtype=torch.float32)
-    with torch.no_grad():
-        output = classifier(input_tensor)
-        probs = F.softmax(output / TEMPERATURE, dim=1).squeeze()
-    scores = {MODEL_NAMES[i]: float(probs[i]) for i in range(NUM_MODELS)}
-    best_model = max(scores, key=scores.get)
-    return best_model, scores
+@app.after_request
+def headers(response):
+    response.headers.update({
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    })
+    return response
 
 
-PROVIDER_SPECS = {
-    "Gemini": {
-        "kind": "gemini",
-        "native_key_env": "GEMINI_API_KEY",
-        "submodels": [
-            {"label": "3.1 Pro", "id": "gemini-3.1-pro"},
-            {"label": "3.6 Flash", "id": "gemini-3.6-flash"},
-            {"label": "3.5 Flash-Lite", "id": "gemini-3.5-flash-lite"},
-        ],
-        "default_submodel": "gemini-3.6-flash",
-        "opencode": None,
-    },
-    "Claude": {
-        "kind": "anthropic",
-        "native_key_env": "ANTHROPIC_API_KEY",
-        "submodels": [
-            {"label": "Opus 5", "id": "claude-opus-5"},
-            {"label": "Sonnet 5", "id": "claude-sonnet-5"},
-            {"label": "Haiku 4.5", "id": "claude-haiku-4-5-20251001"},
-            {"label": "Fable 5", "id": "claude-fable-5"},
-        ],
-        "default_submodel": "claude-sonnet-5",
-        "opencode": None,
-    },
-    "ChatGPT": {
-        "kind": "openai",
-        "native_url": "https://api.openai.com/v1/chat/completions",
-        "native_key_env": "OPENAI_API_KEY",
-        "submodels": [
-            {"label": "GPT-5.6 Sol", "id": "gpt-5.6-sol"},
-            {"label": "GPT-5.6 Terra", "id": "gpt-5.6-terra"},
-            {"label": "GPT-5.6 Luna", "id": "gpt-5.6-luna"},
-            {"label": "GPT-5.5", "id": "gpt-5.5"},
-        ],
-        "default_submodel": "gpt-5.6-terra",
-        "opencode": None,
-    },
-    "DeepSeek": {
-        "kind": "openai",
-        "native_url": "https://api.deepseek.com/chat/completions",
-        "native_key_env": "DEEPSEEK_API_KEY",
-        "submodels": [{"label": "DeepSeek Chat", "id": "deepseek-chat"}],
-        "default_submodel": "deepseek-chat",
-        "opencode": {
-            "url": "https://opencode.ai/zen/go/v1/chat/completions",
-            "submodels": [
-                {"label": "DeepSeek V4 Flash", "id": "deepseek-v4-flash"},
-                {"label": "DeepSeek V4 Pro", "id": "deepseek-v4-pro"},
-            ],
-            "default_submodel": "deepseek-v4-flash",
-        },
-    },
-    "Perplexity": {
-        "kind": "openai",
-        "native_url": "https://api.perplexity.ai/chat/completions",
-        "native_key_env": "PERPLEXITY_API_KEY",
-        "submodels": [
-            {"label": "Sonar", "id": "sonar"},
-            {"label": "Sonar Pro", "id": "sonar-pro"},
-            {"label": "Sonar Reasoning", "id": "sonar-reasoning"},
-            {"label": "Sonar Reasoning Pro", "id": "sonar-reasoning-pro"},
-            {"label": "Sonar Deep Research", "id": "sonar-deep-research"},
-        ],
-        "default_submodel": "sonar",
-        "opencode": None,
-    },
-    "Grok": {
-        "kind": "openai",
-        "native_url": "https://api.x.ai/v1/chat/completions",
-        "native_key_env": "XAI_API_KEY",
-        "submodels": [{"label": "Grok 4", "id": "grok-4"}],
-        "default_submodel": "grok-4",
-        "opencode": {
-            "url": "https://opencode.ai/zen/go/v1/chat/completions",
-            "submodels": [{"label": "Grok 4.5", "id": "grok-4.5"}],
-            "default_submodel": "grok-4.5",
-        },
-    },
-    "Kimi": {
-        "kind": "openai",
-        "native_url": "https://api.moonshot.ai/v1/chat/completions",
-        "native_key_env": "MOONSHOT_API_KEY",
-        "submodels": [{"label": "Moonshot v1 128k", "id": "moonshot-v1-128k"}],
-        "default_submodel": "moonshot-v1-128k",
-        "opencode": {
-            "url": "https://opencode.ai/zen/go/v1/chat/completions",
-            "submodels": [
-                {"label": "Kimi K3", "id": "kimi-k3"},
-                {"label": "Kimi K2.7 Code", "id": "kimi-k2.7-code"},
-                {"label": "Kimi K2.6", "id": "kimi-k2.6"},
-                {"label": "Kimi K2.5", "id": "kimi-k2.5"},
-            ],
-            "default_submodel": "kimi-k3",
-        },
-    },
-    "GLM": {
-        "kind": "openai",
-        "native_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-        "native_key_env": "ZHIPU_API_KEY",
-        "submodels": [{"label": "GLM-4.6", "id": "glm-4.6"}],
-        "default_submodel": "glm-4.6",
-        "opencode": {
-            "url": "https://opencode.ai/zen/go/v1/chat/completions",
-            "submodels": [
-                {"label": "GLM 5.2", "id": "glm-5.2"},
-                {"label": "GLM 5.1", "id": "glm-5.1"},
-                {"label": "GLM 5", "id": "glm-5"},
-            ],
-            "default_submodel": "glm-5.2",
-        },
-    },
-}
+@app.errorhandler(HTTPException)
+def http_error(error):
+    return jsonify(error=error.description), error.code
 
 
-def call_openai_style(url, api_key, model, message):
-    resp = requests.post(
-        url,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={"model": model, "messages": [{"role": "user", "content": message}]},
-        timeout=30,
-    )
-    if resp.status_code != 200:
-        detail = resp.json().get("error", {}).get("message", resp.text) if resp.text else resp.text
-        raise RuntimeError(f"{resp.status_code}: {detail}")
-    return resp.json()["choices"][0]["message"]["content"]
+@app.errorhandler(requests.RequestException)
+def upstream_error(error):
+    status = error.response.status_code if error.response is not None else 502
+    messages = {401: "The provider rejected this key.", 403: "This key cannot use that model.",
+                402: "The provider requires credits.", 429: "Provider rate limit reached. Try again shortly."}
+    app.logger.warning("Upstream request failed (status %s)", status)
+    return jsonify(error=messages.get(status, "The provider could not complete this request.")), status if status in messages else 502
 
 
-def call_gemini(api_key, model, message):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    resp = requests.post(
-        url,
-        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-        json={"contents": [{"parts": [{"text": message}]}]},
-        timeout=30,
-    )
-    resp.raise_for_status()
-    return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+def body():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(400, "Expected a JSON object.")
+    return data
 
 
-def call_anthropic(api_key, model, message):
-    resp = requests.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        json={"model": model, "max_tokens": 1024, "messages": [{"role": "user", "content": message}]},
-        timeout=30,
-    )
-    resp.raise_for_status()
-    return resp.json()["content"][0]["text"]
+def field(data, name, limit, required=True):
+    value = data.get(name) or ""
+    if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
+        abort(400, f"Invalid {name} (maximum {limit} characters).")
+    return value.strip()
 
 
-def chat_with_provider(provider_name, message, api_key_override=None, submodel_override=None, source="regular"):
-    spec = PROVIDER_SPECS[provider_name]
-
-    if source == "opencode":
-        if not spec.get("opencode"):
-            return f"{provider_name} isn't available through OpenCode Zen -- switch to Regular in Settings."
-        api_key = api_key_override or os.environ.get("OPENCODE_API_KEY")
-        if not api_key:
-            return f"{provider_name} (OpenCode) isn't configured -- add a key in Settings or set OPENCODE_API_KEY in .env."
-        valid_ids = [m["id"] for m in spec["opencode"]["submodels"]]
-        model = submodel_override if submodel_override in valid_ids else spec["opencode"]["default_submodel"]
-        try:
-            return call_openai_style(spec["opencode"]["url"], api_key, model, message)
-        except Exception as e:
-            raise RuntimeError(f"{provider_name} (OpenCode) {e}")
-
-    api_key = api_key_override or os.environ.get(spec["native_key_env"])
-    if not api_key:
-        return f"{provider_name} isn't configured -- add a key in Settings or set {spec['native_key_env']} in .env."
-    valid_ids = [m["id"] for m in spec["submodels"]]
-    model = submodel_override if submodel_override in valid_ids else spec["default_submodel"]
-
-    try:
-        if spec["kind"] == "gemini":
-            return call_gemini(api_key, model, message)
-        elif spec["kind"] == "anthropic":
-            return call_anthropic(api_key, model, message)
-        else:
-            return call_openai_style(spec["native_url"], api_key, model, message)
-    except requests.HTTPError as e:
-        raise RuntimeError(f"{provider_name} {e.response.status_code}: {e.response.text[:200]}")
-    except Exception as e:
-        raise RuntimeError(f"{provider_name}: {e}")
+def server_key(env):
+    return os.getenv(env) if os.getenv("ALLOW_SERVER_KEYS") == "1" else None
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
-
-@app.route("/")
+@app.get("/")
 def index():
     return render_template("index.html")
 
 
-@app.route("/predict", methods=["POST"])
-def predict_route():
-    data = request.get_json(silent=True) or {}
-    prompt_text = (data.get("prompt") or "").strip()
-    if not prompt_text:
-        return jsonify({"error": "Please enter a prompt."}), 400
-    best_model, scores = classify(prompt_text)
-    return jsonify({"prompt": prompt_text, "best_model": best_model, "scores": scores})
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
 
 
-@app.route("/chat", methods=["POST"])
-def chat_route():
-    data = request.get_json(silent=True) or {}
-    model_name = data.get("model")
-    message = (data.get("message") or "").strip()
-    user_api_key = (data.get("api_key") or "").strip() or None
-    submodel = (data.get("submodel") or "").strip() or None
-    source = data.get("source") or "regular"
-    if model_name not in PROVIDER_SPECS:
-        return jsonify({"error": f"Unknown model: {model_name}"}), 400
-    if not message:
-        return jsonify({"error": "Please enter a message."}), 400
+@app.get("/provider_specs")
+def specs():
+    models = gateway_models()
+    return jsonify({name: {**{k: spec[k] for k in ("submodels", "default_submodel", "opencode")},
+                           "gateway": models[name], "task": ROUTES[name]["task"]}
+                    for name, spec in PROVIDER_SPECS.items()})
+
+
+@app.get("/key_status")
+def keys():
+    return jsonify({name: {"regular": bool(server_key(spec["native_key_env"])),
+                           "gateway": bool(server_key("AI_GATEWAY_API_KEY")),
+                           "opencode": bool(spec["opencode"] and server_key("OPENCODE_API_KEY"))}
+                    for name, spec in PROVIDER_SPECS.items()})
+
+
+@app.post("/predict")
+def predict():
+    data = body()
+    prompt = field(data, "prompt", 32000)
+    eligible = data.get("eligible", list(ROUTES))
+    if not isinstance(eligible, list) or not eligible or any(not isinstance(n, str) or n not in ROUTES for n in eligible):
+        abort(400, "Choose at least one available model family.")
+    best, scores, reason = recommend(prompt, eligible, data.get("mode", "balanced"))
+    return jsonify(prompt=prompt, best_model=best, scores=scores, reason=reason)
+
+
+def conversation(data):
+    history = data.get("history", [])
+    if not isinstance(history, list) or len(history) > 16:
+        abort(400, "History can contain up to 16 messages.")
+    messages = []
+    for item in history:
+        if not isinstance(item, dict) or item.get("role") not in ("user", "assistant"):
+            abort(400, "Invalid message history.")
+        messages.append({"role": item["role"], "content": field(item, "content", 32000)})
+    return messages + [{"role": "user", "content": field(data, "message", 32000)}]
+
+
+def log_completion(model, started, usage):
+    usage = usage if isinstance(usage, dict) else {}
+    counts = [usage.get(key) for key in ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens")]
+    counts = [v if type(v) is int else None for v in counts]
+    app.logger.info("Completed model=%s elapsed_ms=%d input_tokens=%s output_tokens=%s",
+                    model, 1000 * (time.monotonic() - started), counts[0] or counts[2], counts[1] or counts[3])
+
+
+def stream_chunks(upstream, model, started):
+    usage = {}
     try:
-        reply = chat_with_provider(
-            model_name, message,
-            api_key_override=user_api_key,
-            submodel_override=submodel,
-            source=source,
-        )
-    except Exception as e:
-        reply = f"Something went wrong talking to {model_name}: {e}"
-    return jsonify({"model": model_name, "reply": reply})
+        with upstream:
+            for line in upstream.iter_lines(chunk_size=1):
+                if not line.startswith(b"data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == b"[DONE]":
+                    log_completion(model, started, usage)
+                    yield '{"done":true}\n'
+                    return
+                event = json.loads(payload)
+                if event.get("usage"):
+                    usage = event["usage"]
+                if "error" in event:
+                    break
+                for choice in event.get("choices", []):
+                    content = choice.get("delta", {}).get("content")
+                    if isinstance(content, str) and content:
+                        yield json.dumps({"text": content}) + "\n"
+    except (ValueError, KeyError, requests.RequestException):
+        pass
+    app.logger.warning("Stream interrupted model=%s", model)
+    yield '{"error":"The provider stream was interrupted."}\n'
 
 
-@app.route("/provider_specs")
-def provider_specs_route():
-    out = {}
-    for name, spec in PROVIDER_SPECS.items():
-        out[name] = {
-            "submodels": spec["submodels"],
-            "default_submodel": spec["default_submodel"],
-            "opencode": spec["opencode"],
-        }
-    return jsonify(out)
-
-
-@app.route("/key_status")
-def key_status():
-    opencode_ready = bool(os.environ.get("OPENCODE_API_KEY"))
-    out = {}
-    for name, spec in PROVIDER_SPECS.items():
-        out[name] = {
-            "regular": bool(os.environ.get(spec["native_key_env"])),
-            "opencode": opencode_ready if spec.get("opencode") else False,
-        }
-    return jsonify(out)
-
-
-@app.route("/opencode_models", methods=["POST"])
-def opencode_models_route():
-    data = request.get_json(silent=True) or {}
-    api_key = (data.get("api_key") or "").strip()
-    if not api_key:
-        return jsonify({"error": "Missing api_key"}), 400
+@app.post("/chat")
+def chat():
+    data = body()
+    name = field(data, "model", 40)
+    if name not in PROVIDER_SPECS:
+        abort(400, "Unknown model family.")
+    spec = PROVIDER_SPECS[name]
+    source = data.get("source", "regular")
+    kind = "openai"
+    if source == "gateway":
+        ids = gateway_models()[name]
+        url, env = GATEWAY + "/chat/completions", "AI_GATEWAY_API_KEY"
+    elif source == "opencode" and spec["opencode"]:
+        zen = spec["opencode"]
+        ids = [zen["default_submodel"]] + [m["id"] for m in zen["submodels"]]
+        url, env = zen["url"], "OPENCODE_API_KEY"
+    elif source == "regular":
+        ids = [spec["default_submodel"]] + [m["id"] for m in spec["submodels"]]
+        url, env, kind = spec.get("native_url"), spec["native_key_env"], spec["kind"]
+    else:
+        abort(400, "Unsupported access method.")
+    if not ids:
+        abort(503, "This model family is unavailable.")
+    model = field(data, "submodel", 160, False) or ids[0]
+    if model not in ids:
+        abort(400, "Choose a model from the available list.")
+    key = field(data, "api_key", 4096, False) or server_key(env)
+    if not key:
+        abort(400, "Connect a provider key to start chatting.")
+    messages = conversation(data)
+    auth = {"Authorization": f"Bearer {key}"}
+    payload = {"model": model, "messages": messages}
+    streaming = data.get("stream") is True and kind == "openai"
+    if kind == "gemini":
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        auth = {"x-goog-api-key": key}
+        payload = {"contents": [{"role": "model" if m["role"] == "assistant" else "user",
+                                 "parts": [{"text": m["content"]}]} for m in messages]}
+    elif kind == "anthropic":
+        url = "https://api.anthropic.com/v1/messages"
+        auth = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        payload["max_tokens"] = 4096
+    elif streaming:
+        payload["stream"] = True
+        if source == "gateway":
+            payload["stream_options"] = {"include_usage": True}
+    started = time.monotonic()
+    upstream = requests.post(url, headers=auth, json=payload, timeout=(5, 60), stream=streaming)
+    if not upstream.ok:
+        upstream.close()
+        upstream.raise_for_status()
+    suggested = data.get("recommended")
+    override = isinstance(suggested, str) and suggested in ROUTES and suggested != name
+    app.logger.info("Chat provider=%s model=%s family_override=%s response_headers_ms=%d",
+                    source, model, override, 1000 * (time.monotonic()-started))
+    if streaming:
+        response = Response(stream_chunks(upstream, model, started), mimetype="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
+        response.call_on_close(upstream.close)
+        return response
     try:
-        resp = requests.get(
-            "https://opencode.ai/zen/go/v1/models",
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        return jsonify(resp.json())
-    except Exception as e:
-        return jsonify({"error": str(e)}), 502
+        with upstream:
+            result = upstream.json()
+        if kind == "gemini":
+            reply = "".join(p.get("text", "") for p in result["candidates"][0]["content"]["parts"])
+        elif kind == "anthropic":
+            reply = "".join(p.get("text", "") for p in result["content"])
+        else:
+            reply = result["choices"][0]["message"]["content"]
+        if not isinstance(reply, str) or not reply:
+            raise ValueError()
+    except (ValueError, KeyError, IndexError, TypeError):
+        abort(502, "The provider returned no usable text.")
+    log_completion(model, started, result.get("usage"))
+    return jsonify(model=name, reply=reply)
+
+
+@app.post("/opencode_models")
+def zen_models():
+    key = field(body(), "api_key", 4096)
+    response = requests.get(ZEN + "/models", headers={"Authorization": f"Bearer {key}"}, timeout=10)
+    response.raise_for_status()
+    return jsonify(response.json())
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5050)
+    app.run(port=int(os.getenv("PORT", "5050")))

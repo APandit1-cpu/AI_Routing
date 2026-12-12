@@ -1,0 +1,10 @@
+{
+  "Gemini": {"label":3,"task":"everyday explanations","terms":["explain how","beginner","recipe"],"gateway":["google/gemini-3.8-flash","google/gemini-3.5-flash-lite"]},
+  "Claude": {"label":2,"task":"coding and analysis","terms":["debug","python","refactor","code","tradeoffs","critique"],"gateway":["anthropic/claude-sonnet-5.5","anthropic/claude-haiku-5.5"]},
+  "ChatGPT": {"label":1,"task":"writing and brainstorming","terms":["poem","story","tagline","brainstorm"],"gateway":["openai/gpt-6.2-sol","openai/gpt-6-luna"]},
+  "DeepSeek": {"label":0,"task":"math and reasoning","terms":["integral","derivative","prove","equation","eigenvalues"],"gateway":["deepseek/deepseek-v4.1-flash","deepseek/deepseek-v4-pro"]},
+  "Perplexity": {"label":4,"task":"current information","terms":["latest","today","current news","recent studies"],"gateway":["perplexity/sonar"]},
+  "Grok": {"label":5,"task":"social discussion","terms":["viral","meme","reddit","social media"],"gateway":["spacexai/grok-4.7","spacexai/grok-4.5"]},
+  "Kimi": {"label":6,"task":"long documents","terms":["transcript","long document","entire manuscript","whole report"],"gateway":["moonshotai/kimi-k3.1-pro","moonshotai/kimi-k3"]},
+  "GLM": {"label":7,"task":"translation","terms":["translate","translation","bilingual","localize"],"gateway":["zai/glm-5.4","zai/glm-5.3-flash"]}
+}

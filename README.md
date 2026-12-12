@@ -1,106 +1,42 @@
-AI Router
+# Switchyard · AI Router
 
-This application's purpose is to determine the best model to answer a user's simple or complex question, with a variety of models, 
-both free and paid. The user starts by entering a prompt or topic they would like to discuss about. When the app has determined the best model to be used for the user's prompt, it will then proceed to open up that model in a chat within the app, 
-provided to user has placed their API key in the settings.
+Preview a model recommendation without an account or API key. Select a different family or model before sending. Connect one Vercel AI Gateway key across the catalog, a direct provider key, or an OpenCode Zen key. Gateway and compatible chat endpoints stream text. Native Anthropic and Gemini return complete replies.
 
-Users may enter their API keys and corresponding models (ex: Claude Sonnet 4.6) in order to access chats to those models. 
-The application also supports OpenCode Zen API keys. Keys are stored to the browser only for privacy purposes. 
-The entire application is completely FREE standalone. Users just have to pay for their API keys.
+## Local development
 
-Currently, we offer the following models, and plan to add more in the future, provided users have API keys to access them:
-- DeepSeek (OpenCode supported)
-- Grok (OpenCode Supported)
-- GLM (OpenCode Supported)
-- Kimi (OpenCode Supported)
-- ChatGPT
-- Claude
-- Perplexity
-- Gemini
+Use Python 3.10 or newer. From the repository root run:
 
-## Hosted App
-
-A live hosted instance is available at: https://ai.coinagg.com/
-
-## How to Start
-
-### Checkout
-
-```bash
-git clone https://github.com/APandit1-cpu/AI_Routing.git
-cd AI_Routing
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python app.py
 ```
 
-### Prerequisites
+Open [the app locally](http://localhost:5050). Run `python3 evaluate.py` for a seeded, per-family holdout on the labeled prompt set. It measures agreement with those labels and local routing time. Measuring answer quality and actual spend requires paid provider calls.
 
-- [uv](https://docs.astral.sh/uv/) (fast Python package manager)
-- Python 3.10+ (uv can install/manage Python for you)
-- The repo already includes the trained artifacts (`model.pt`, `vectorizer.pkl`, `trigger_words.json`, `config.json`), so no training is required to run the app.
+## Routing
 
-If you don't have `uv` yet, install it with:
+`prompts.csv` supplies labeled examples for all eight families. The router combines weighted word overlap with task terms, document length, available connections and the selected preference. Economy favors the general-purpose Flash route and selects a smaller model where configured. Scores are relative match weights. The approved gateway IDs live in `routes.json`. The service intersects these with the [gateway catalog](https://ai-gateway.vercel.sh/v1/models) hourly and falls back to its last catalog or the bundled list while offline. Existing direct and Zen choices live in `providers.py`. The old PyTorch artifacts remain available for historical experiments and are excluded from the production build.
 
-```bash
-# macOS / Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
+## Existing Linux server
 
-# Windows (PowerShell)
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
+The production setup uses Docker Compose behind the server’s Nginx. Gunicorn serves on loopback via Docker’s published port. Enable the Docker service at boot. The restart policy brings the app back after a reboot or process exit. The computer visitors use to access the app can be anywhere.
 
-### Create a Virtual Environment & Install Dependencies
+1. Copy or check out this revision on the server. Install Docker Engine with the Compose plugin and ensure Nginx is running. Identify the active virtual host and upstream port with `sudo nginx -T`.
+2. Start alongside the existing app on an unused loopback port and check the candidate locally:
 
-```bash
-# Create a virtual environment named .venv (Python 3.10+)
-uv venv
+   ```sh
+   ROUTER_HOST_PORT=5051 docker compose up -d --build
+   curl --fail http://127.0.0.1:5051/health
+   ```
 
-# Activate it
-# macOS / Linux:
-source .venv/bin/activate
-# Windows (PowerShell):
-.venv\Scripts\Activate.ps1
+   Keep the same port setting for subsequent deployments, for example in the checkout’s Compose `.env`. The default port is 5050.
+3. Back up the active Nginx configuration. Merge the request limits and proxy locations from `nginx/ai.coinagg.com.conf` into the existing virtual host, pointing both upstream locations to the candidate port. Place the two `limit_req_zone` directives in the Nginx `http` context. Preserve any existing HTTPS and ACME configuration. Check with `sudo nginx -t`, then reload Nginx.
+4. Check certificate ownership with `sudo certbot certificates` if using Certbot. Renew the domain’s existing certificate with its configured issuer. For a new Certbot-managed setup, point the domain at the server, allow public HTTP and HTTPS, and run `sudo certbot --nginx -d ai.coinagg.com`. Verify automatic renewal with `sudo certbot renew --dry-run` and check the renewal timer. Other certificate managers should use their own renewal path.
+5. Verify `curl --fail https://ai.coinagg.com/health` from outside the server and preview a sample prompt through the public page. Check service state with `docker compose ps` and recent errors with `docker compose logs --tail 100 router`. To roll back a staged cutover, restore the old Nginx upstream and reload after a successful config check.
 
-# Install dependencies
-uv pip install -r requirements.txt
-```
+## Privacy and usage
 
-### API Keys (optional but recommended)
+Route previews send your prompt to this app’s server for local classification. Sending a chat forwards your key, prompt, and up to 16 recent messages (bounded by size) to the selected service. The server does not save chat content or credentials. Keys and the active conversation live in tab memory. Reloading clears them. On first visit after upgrading, the page imports keys from the old browser settings into memory and removes the old stored copies. Replies are rendered as text. Public deployments should use HTTPS.
 
-The app runs without keys, but chatting with a provider requires one. Keys can be entered in the app's **Settings** (stored in your browser only) or set in a `.env` file in the project root:
-
-```
-OPENAI_API_KEY=...
-ANTHROPIC_API_KEY=...
-GEMINI_API_KEY=...
-DEEPSEEK_API_KEY=...
-PERPLEXITY_API_KEY=...
-XAI_API_KEY=...            # Grok
-MOONSHOT_API_KEY=...       # Kimi
-ZHIPU_API_KEY=...          # GLM
-OPENCODE_API_KEY=...       # OpenCode Zen (DeepSeek, Grok, Kimi, GLM)
-```
-
-### Command to Start
-
-```bash
-python app.py
-```
-
-Or, without activating the venv, run directly with:
-
-```bash
-uv run app.py
-```
-
-Then open http://localhost:5050 in your browser.
-
-### Retraining the Classifier (optional)
-
-If you update `prompts.csv` or the trigger words, retrain with:
-
-```bash
-python train_model.py
-```
-
-### Screenshots
-
-TODO
+The default deployment uses visitors’ keys. For a private installation you can explicitly enable shared server credentials with `ALLOW_SERVER_KEYS=1` and the matching provider variable from `providers.py`, `AI_GATEWAY_API_KEY`, or `OPENCODE_API_KEY`. Anyone with access to that installation can use those credentials. The supplied public Compose service does not pass them through. Set spending limits in the billing account for keys you share.

@@ -1,0 +1,11 @@
+**
+!requirements.txt
+!app.py
+!providers.py
+!routes.json
+!routing.py
+!prompts.csv
+!static/
+!static/**
+!templates/
+!templates/**

@@ -1,0 +1,112 @@
+PROVIDER_SPECS = {
+    "Gemini": {
+        "kind": "gemini",
+        "native_key_env": "GEMINI_API_KEY",
+        "submodels": [
+            {"label": "3.1 Pro", "id": "gemini-3.1-pro"},
+            {"label": "3.6 Flash", "id": "gemini-3.6-flash"},
+            {"label": "3.5 Flash-Lite", "id": "gemini-3.5-flash-lite"},
+        ],
+        "default_submodel": "gemini-3.6-flash",
+        "opencode": None,
+    },
+    "Claude": {
+        "kind": "anthropic",
+        "native_key_env": "ANTHROPIC_API_KEY",
+        "submodels": [
+            {"label": "Opus 5", "id": "claude-opus-5"},
+            {"label": "Sonnet 5", "id": "claude-sonnet-5"},
+            {"label": "Haiku 4.5", "id": "claude-haiku-4-5-20251001"},
+            {"label": "Fable 5", "id": "claude-fable-5"},
+        ],
+        "default_submodel": "claude-sonnet-5",
+        "opencode": None,
+    },
+    "ChatGPT": {
+        "kind": "openai",
+        "native_url": "https://api.openai.com/v1/chat/completions",
+        "native_key_env": "OPENAI_API_KEY",
+        "submodels": [
+            {"label": "GPT-5.6 Sol", "id": "gpt-5.6-sol"},
+            {"label": "GPT-5.6 Terra", "id": "gpt-5.6-terra"},
+            {"label": "GPT-5.6 Luna", "id": "gpt-5.6-luna"},
+            {"label": "GPT-5.5", "id": "gpt-5.5"},
+        ],
+        "default_submodel": "gpt-5.6-terra",
+        "opencode": None,
+    },
+    "DeepSeek": {
+        "kind": "openai",
+        "native_url": "https://api.deepseek.com/chat/completions",
+        "native_key_env": "DEEPSEEK_API_KEY",
+        "submodels": [{"label": "DeepSeek Chat", "id": "deepseek-chat"}],
+        "default_submodel": "deepseek-chat",
+        "opencode": {
+            "url": "https://opencode.ai/zen/go/v1/chat/completions",
+            "submodels": [
+                {"label": "DeepSeek V4 Flash", "id": "deepseek-v4-flash"},
+                {"label": "DeepSeek V4 Pro", "id": "deepseek-v4-pro"},
+            ],
+            "default_submodel": "deepseek-v4-flash",
+        },
+    },
+    "Perplexity": {
+        "kind": "openai",
+        "native_url": "https://api.perplexity.ai/chat/completions",
+        "native_key_env": "PERPLEXITY_API_KEY",
+        "submodels": [
+            {"label": "Sonar", "id": "sonar"},
+            {"label": "Sonar Pro", "id": "sonar-pro"},
+            {"label": "Sonar Reasoning", "id": "sonar-reasoning"},
+            {"label": "Sonar Reasoning Pro", "id": "sonar-reasoning-pro"},
+            {"label": "Sonar Deep Research", "id": "sonar-deep-research"},
+        ],
+        "default_submodel": "sonar",
+        "opencode": None,
+    },
+    "Grok": {
+        "kind": "openai",
+        "native_url": "https://api.x.ai/v1/chat/completions",
+        "native_key_env": "XAI_API_KEY",
+        "submodels": [{"label": "Grok 4", "id": "grok-4"}],
+        "default_submodel": "grok-4",
+        "opencode": {
+            "url": "https://opencode.ai/zen/go/v1/chat/completions",
+            "submodels": [{"label": "Grok 4.5", "id": "grok-4.5"}],
+            "default_submodel": "grok-4.5",
+        },
+    },
+    "Kimi": {
+        "kind": "openai",
+        "native_url": "https://api.moonshot.ai/v1/chat/completions",
+        "native_key_env": "MOONSHOT_API_KEY",
+        "submodels": [{"label": "Moonshot v1 128k", "id": "moonshot-v1-128k"}],
+        "default_submodel": "moonshot-v1-128k",
+        "opencode": {
+            "url": "https://opencode.ai/zen/go/v1/chat/completions",
+            "submodels": [
+                {"label": "Kimi K3", "id": "kimi-k3"},
+                {"label": "Kimi K2.7 Code", "id": "kimi-k2.7-code"},
+                {"label": "Kimi K2.6", "id": "kimi-k2.6"},
+                {"label": "Kimi K2.5", "id": "kimi-k2.5"},
+            ],
+            "default_submodel": "kimi-k3",
+        },
+    },
+    "GLM": {
+        "kind": "openai",
+        "native_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+        "native_key_env": "ZHIPU_API_KEY",
+        "submodels": [{"label": "GLM-4.6", "id": "glm-4.6"}],
+        "default_submodel": "glm-4.6",
+        "opencode": {
+            "url": "https://opencode.ai/zen/go/v1/chat/completions",
+            "submodels": [
+                {"label": "GLM 5.2", "id": "glm-5.2"},
+                {"label": "GLM 5.1", "id": "glm-5.1"},
+                {"label": "GLM 5", "id": "glm-5"},
+            ],
+            "default_submodel": "glm-5.2",
+        },
+    },
+}

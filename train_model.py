@@ -109,7 +109,7 @@ def keyword_features(text, trigger_words):
 
 
 def main():
-    df = pd.read_csv("data/prompts.csv")
+    df = pd.read_csv("prompts.csv")
     print(f"Loaded {len(df)} real examples from data/prompts.csv")
 
     synthetic_rows = []
