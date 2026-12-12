@@ -116,7 +116,7 @@ def predict():
     eligible = data.get("eligible", list(ROUTES))
     if not isinstance(eligible, list) or not eligible or any(not isinstance(n, str) or n not in ROUTES for n in eligible):
         abort(400, "Choose at least one available model family.")
-    best, scores, reason = recommend(prompt, eligible, data.get("mode", "balanced"))
+    best, scores, reason = recommend(prompt, eligible, data.get("mode", "balanced"), task=data.get("task", "regular"))
     return jsonify(prompt=prompt, best_model=best, scores=scores, reason=reason)
 
 
@@ -213,6 +213,14 @@ def chat():
         payload["stream"] = True
         if source == "gateway":
             payload["stream_options"] = {"include_usage": True}
+    if data.get("task") == "coding":
+        instruction = "Help with the programming task. Explain relevant assumptions and provide concrete code when useful."
+        if kind == "gemini":
+            payload["systemInstruction"] = {"parts": [{"text": instruction}]}
+        elif kind == "anthropic":
+            payload["system"] = instruction
+        else:
+            messages.insert(0, {"role": "system", "content": instruction})
     started = time.monotonic()
     upstream = requests.post(url, headers=auth, json=payload, timeout=(5, 60), stream=streaming)
     if not upstream.ok:

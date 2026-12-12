@@ -18,14 +18,20 @@ try {
 function options(select, values) {
   select.replaceChildren(...values.map(([value, label]) => new Option(label, value)));
 }
-function models(name) {
+function methodFor(name) {
+  if (el("mode").value !== "auto") return source;
+  return [...new Set([source,"regular","gateway","opencode"])].find(method =>
+    listModels(name, method).length && (keys[method === "regular" ? name : method] || configured[name]?.[method])) || source;
+}
+function models(name) { return listModels(name, methodFor(name)); }
+function listModels(name, method) {
   const spec = specs[name];
-  if (source === "gateway") return spec.gateway.map(id => [id, id]);
-  const entry = source === "regular" ? spec : spec.opencode;
+  if (method === "gateway") return spec.gateway.map(id => [id, id]);
+  const entry = method === "regular" ? spec : spec.opencode;
   return (entry?.submodels || []).map(m => [m.id, m.label]);
 }
 function keyFor(name) { return source === "regular" ? name : source; }
-function ready(name) { return Boolean(keys[keyFor(name)] || configured[name]?.[source]); }
+function ready(name) { const method = methodFor(name); return Boolean(keys[method === "regular" ? name : method] || configured[name]?.[method]); }
 function candidates() {
   const families = Object.keys(specs).filter(name => models(name).length);
   const connected = families.filter(ready);
@@ -34,20 +40,26 @@ function candidates() {
 function clearPreview() {
   pending = "";
   el("selection").hidden = true;
+  if (history.length) return;
+  el("using").textContent = "No model selected";
   el("route-heading").textContent = "Awaiting a prompt";
   el("why").textContent = "Your recommended model and the reason it fits will appear here.";
+}
+function preferred(name) {
+  const choices = models(name).map(([id]) => id);
+  const mode = el("mode").value, method = methodFor(name);
+  const pattern = mode === "high" ? /opus|astra|v4-pro|sonar-pro|3\.1-pro/i :
+    mode === "light" ? /lite|haiku|luna|flash|sonar$/i : /sonnet|deepseek.*flash/i;
+  const entry = method === "opencode" ? specs[name].opencode : specs[name];
+  return choices.find(id => pattern.test(id)) || (method !== "gateway" && entry?.default_submodel) || choices[0] || specs[name].gateway[0] || specs[name].default_submodel;
 }
 function showModel() {
   const name = el("family").value;
   options(el("model"), models(name));
-  if (source !== "gateway") {
-    const entry = source === "regular" ? specs[name] : specs[name].opencode;
-    el("model").value = entry.default_submodel;
-  } else if (el("mode").value === "economy" && ["Gemini", "Claude", "ChatGPT", "GLM"].includes(name)) {
-    el("model").selectedIndex = el("model").options.length - 1;
-  }
-  el("route-heading").textContent = name;
-  el("why").textContent = name === best ? reason : "You chose this family for the next message.";
+  el("model").value = preferred(name);
+  el("using").textContent = el("model").value;
+  el("route-heading").textContent = preferred(best) || best;
+  el("why").textContent = reason;
   el("send").textContent = ready(name) ? "Send to model ↗" : "Connect to chat";
 }
 async function api(url, data) {
@@ -57,7 +69,7 @@ async function api(url, data) {
 }
 function lock(value) {
   busy = value;
-  for (const id of ["route","prompt","family","model","mode","send","settings","reset"]) el(id).disabled = value;
+  for (const id of ["route","prompt","family","model","mode","send","settings","reset","new-chat","task"]) el(id).disabled = value;
   document.querySelectorAll("[data-example]").forEach(button => button.disabled = value);
 }
 async function preview() {
@@ -68,12 +80,17 @@ async function preview() {
   status("Finding a route…");
   try {
     const eligible = candidates();
-    const result = await (await api("/predict", {prompt, eligible, mode:el("mode").value})).json();
+    const params = {prompt, mode:el("mode").value, task:el("task").value};
+    const result = await (await api("/predict", params)).json();
+    const available = eligible.includes(result.best_model) ? result :
+      await (await api("/predict", {...params, eligible})).json();
     best = result.best_model;
     reason = result.reason;
     pending = prompt;
+    document.body.classList.add("expanded");
+    el("archive").hidden = false;
     options(el("family"), eligible.map(name => [name, name]));
-    el("family").value = best;
+    el("family").value = available.best_model;
     showModel();
     el("selection").hidden = false;
     status("Recommended " + best + ". Review your route before sending.");
@@ -135,8 +152,9 @@ el("save").onclick = () => {
   clearPreview();
   if (el("prompt").value.trim()) preview();
 };
+el("model").onchange = () => {el("using").textContent = el("model").value;};
 el("family").onchange = showModel;
-el("prompt").oninput = el("mode").onchange = () => {clearPreview(); status("");};
+el("prompt").oninput = el("task").onchange = el("mode").onchange = () => {clearPreview(); status("");};
 el("composer").onsubmit = event => {event.preventDefault(); preview();};
 document.querySelectorAll("[data-example]").forEach(button => button.onclick = () => {
   el("prompt").value = button.dataset.example;
@@ -150,17 +168,19 @@ el("send").onclick = async () => {
   lock(true);
   status("Waiting for " + name + "…");
   const model = el("model").value;
+  document.body.classList.add("expanded"); el("archive").hidden = false;
   el("chat").hidden = false;
   const user = message("You", pending);
   const reply = message(model, "");
   try {
-    const recent = history.slice(-16);
+    const recent = history.slice(-16).map(({role, content}) => ({role, content:content.slice(0,32000)}));
     while (new Blob([JSON.stringify(recent)]).size > 92000) recent.splice(0, 2);
-    const response = await api("/chat", {model:name, source, api_key:keys[keyFor(name)], submodel:model,
-      recommended:best, message:pending, history:recent, stream:true});
+    const response = await api("/chat", {model:name, source:methodFor(name), api_key:keys[methodFor(name) === "regular" ? name : methodFor(name)], submodel:model,
+      recommended:best, task:el("task").value, message:pending, history:recent, stream:true});
     await readReply(response, reply);
-    history.push({role:"user",content:pending}, {role:"assistant",content:reply.data.slice(0,32000)});
-    history = history.slice(-16);
+    history.push({role:"user",content:pending}, {role:"assistant",content:reply.data});
+    saveChat(model);
+    el("thread").scrollTop = el("thread").scrollHeight;
     el("prompt").value = "";
     el("prompt").placeholder = "Ask a follow-up…";
     clearPreview();
@@ -170,7 +190,39 @@ el("send").onclick = async () => {
     status(error.message);
   } finally { lock(false); }
 };
-el("reset").onclick = () => {
+let chats = [], active = null;
+try { chats = JSON.parse(sessionStorage.getItem("switchyard.chats") || "[]"); } catch { chats = []; }
+function renderChats() {
+  el("archive").hidden = !chats.length && !document.body.classList.contains("expanded");
+  el("chat-list").replaceChildren(...chats.map(chat => {
+    const button = document.createElement("button");
+    button.textContent = chat.messages[0].content.slice(0,55);
+    button.setAttribute("aria-current", String(chat.id === active));
+    button.onclick = () => {
+      if (busy) return;
+      active = chat.id; history = chat.messages.slice(); el("thread").replaceChildren();
+      el("task").value = chat.task; el("mode").value = chat.mode;
+      history.forEach(m => message(m.role === "user" ? "You" : m.model, m.content));
+      el("prompt").value = ""; clearPreview(); status("");
+      el("using").textContent = chat.model; el("route-heading").textContent = chat.best;
+      el("why").textContent = chat.reason; el("chat").hidden = false;
+      document.body.classList.add("expanded"); renderChats();
+    };
+    return button;
+  }));
+}
+function saveChat(model) {
+  active ||= crypto.randomUUID();
+  history[history.length-1].model = model;
+  const record = {id:active, messages:history.slice(), model, best:el("route-heading").textContent,
+    reason, task:el("task").value, mode:el("mode").value};
+  chats = [record, ...chats.filter(chat => chat.id !== active)].slice(0,30);
+  try { sessionStorage.setItem("switchyard.chats", JSON.stringify(chats)); } catch { /* Keep history in memory. */ }
+  renderChats();
+}
+renderChats();
+el("new-chat").onclick = el("reset").onclick = () => {
+  active = null; renderChats();
   history = []; el("thread").replaceChildren(); el("chat").hidden = true;
   el("prompt").value = ""; el("prompt").placeholder = "What are you working on?";
   clearPreview(); status(""); el("prompt").focus();

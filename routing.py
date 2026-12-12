@@ -30,7 +30,7 @@ def build_index(examples):
 INDEX = build_index(load_examples())
 
 
-def recommend(prompt, eligible, mode="balanced", index=INDEX):
+def recommend(prompt, eligible, mode="balanced", index=INDEX, task="regular"):
     examples, weights = index
     query = tokens(prompt)
     evidence = Counter()
@@ -48,10 +48,19 @@ def recommend(prompt, eligible, mode="balanced", index=INDEX):
         reasons[name] = (f"Matched “{hits[0]}” to {route['task']}." if hits else
                          f"Similar examples are labeled for {route['task']}." if evidence[route["label"]] else
                          "Selected from the available model families.")
+    light = mode in ("light", "economy")
+    if task == "coding":
+        for name, boost in (("DeepSeek", 5 if light or mode == "balanced" else 2), ("Claude", 6 if mode == "high" else 2)):
+            if name in ranks:
+                ranks[name] += boost
+                reasons[name] = ("A capable coding option with a cost-conscious default." if name == "DeepSeek"
+                                 else "A strong fit for code analysis and implementation.")
+    if "DeepSeek" in ranks and (light or mode == "balanced"):
+        ranks["DeepSeek"] += 1.4 if light else 0.45
     if "Gemini" in ranks:
-        preference = 2 if mode == "economy" else 0.2
+        preference = 2 if light else 0.2
         ranks["Gemini"] += preference
-        if not evidence[ROUTES["Gemini"]["label"]] or mode == "economy":
+        if not evidence[ROUTES["Gemini"]["label"]] or light:
             reasons["Gemini"] = "A fast general-purpose choice for this request."
     if len(prompt) > 10000 and "Kimi" in ranks:
         ranks["Kimi"] += 8

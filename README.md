@@ -16,7 +16,7 @@ Open [the app locally](http://localhost:5050). Run `python3 evaluate.py` for a s
 
 ## Routing
 
-`prompts.csv` supplies labeled examples for all eight families. The router combines weighted word overlap with task terms, document length, available connections and the selected preference. Economy favors the general-purpose Flash route and selects a smaller model where configured. Scores are relative match weights. The approved gateway IDs live in `routes.json`. The service intersects these with the [gateway catalog](https://ai-gateway.vercel.sh/v1/models) hourly and falls back to its last catalog or the bundled list while offline. Existing direct and Zen choices live in `providers.py`. The old PyTorch artifacts remain available for historical experiments and are excluded from the production build.
+`prompts.csv` supplies labeled examples for all eight families. The router combines weighted word overlap with task terms, document length, available connections and the selected preference. Light favors the general-purpose Flash route and selects a smaller model where configured. Scores are relative match weights. The approved gateway IDs live in `routes.json`. The service intersects these with the [gateway catalog](https://ai-gateway.vercel.sh/v1/models) hourly and falls back to its last catalog or the bundled list while offline. Existing direct and Zen choices live in `providers.py`. The old PyTorch artifacts remain available for historical experiments and are excluded from the production build.
 
 ## Existing Linux server
 
@@ -37,6 +37,6 @@ The production setup uses Docker Compose behind the server’s Nginx. Gunicorn s
 
 ## Privacy and usage
 
-Route previews send your prompt to this app’s server for local classification. Sending a chat forwards your key, prompt, and up to 16 recent messages (bounded by size) to the selected service. The server does not save chat content or credentials. Keys and the active conversation live in tab memory. Reloading clears them. On first visit after upgrading, the page imports keys from the old browser settings into memory and removes the old stored copies. Replies are rendered as text. Public deployments should use HTTPS.
+Route previews send your prompt to this app’s server for local classification. Sending a chat forwards your key, prompt, and up to 16 recent messages (bounded by size) to the selected service. The server does not save chat content or credentials. Keys live in memory and clear on reload. Up to 30 conversations are kept in browser session storage for this tab, subject to the browser storage limit. On first visit after upgrading, the page imports keys from the old browser settings into memory and removes the old stored copies. Replies are rendered as text. Public deployments should use HTTPS.
 
 The default deployment uses visitors’ keys. For a private installation you can explicitly enable shared server credentials with `ALLOW_SERVER_KEYS=1` and the matching provider variable from `providers.py`, `AI_GATEWAY_API_KEY`, or `OPENCODE_API_KEY`. Anyone with access to that installation can use those credentials. The supplied public Compose service does not pass them through. Set spending limits in the billing account for keys you share.

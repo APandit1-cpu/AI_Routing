@@ -9,20 +9,21 @@
 <body>
 <header><div class="brand"><span class="mark" aria-hidden="true">⑂</span> Switchyard <small>AI Router</small></div><button id="settings">Connections</button></header>
 <main>
+  <nav id="archive" hidden aria-label="Conversation history"><h2>Chats</h2><button id="new-chat">New chat</button><div id="chat-list"></div></nav>
   <section class="workspace">
     <h1>Find a model for<br><em>your prompt.</em></h1>
     <p class="intro">Describe your task to get a model recommendation. Connect a key when you’re ready to chat.</p>
     <form id="composer">
-      <label for="prompt">Your prompt</label>
+      <label for="task">Workspace</label><select id="task"><option value="regular">Regular</option><option value="coding">Coding</option></select><label for="prompt">Your prompt</label>
       <textarea id="prompt" rows="5" maxlength="32000" placeholder="What are you working on?" required></textarea>
-      <div class="controls"><label class="mode">Preference <select id="mode"><option value="balanced">Balanced</option><option value="economy">Economy</option></select></label><button class="primary" id="route">Find route ↗</button></div>
+      <div class="controls"><label class="mode">Preference <select id="mode"><option value="balanced">Balanced</option><option value="light">Light</option><option value="auto">Auto</option><option value="high">High</option></select></label><button class="primary" id="route">Find route ↗</button></div>
     </form>
     <div class="examples" aria-label="Example prompts"><span>Try</span><button data-example="Debug this Python function that returns an empty list.">Debug code</button><button data-example="Translate a welcome email into Japanese.">Translate</button><button data-example="Find the latest news about space exploration.">Find news</button></div>
     <p role="status" id="status"></p>
     <section id="chat" hidden><div class="sectionhead"><h2>Conversation</h2><button id="reset">New prompt</button></div><div id="thread" role="log" aria-live="off"></div></section>
   </section>
   <aside aria-labelledby="route-heading"><div class="rail" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-    <p class="overline">Route preview</p><h2 id="route-heading">Awaiting a prompt</h2><p id="why">Your recommended model and the reason it fits will appear here.</p>
+    <p class="overline">Using</p><p id="using">No model selected</p><p class="overline">Recommended</p><h2 id="route-heading">Awaiting a prompt</h2><p id="why">Your recommended model and the reason it fits will appear here.</p>
     <div id="selection" hidden><label for="family">Model family</label><select id="family"></select><label for="model">Model</label><select id="model"></select><button class="primary" id="send">Send to model ↗</button></div>
     <footer><span id="connection">Route preview is key-free</span></footer>
   </aside>
